@@ -1,0 +1,4 @@
+# List IP addresses to ignore, one per line.
+# Lines starting with '#' are ignored.
+# Example:
+# 192.168.1.100

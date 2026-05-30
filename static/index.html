@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Knock-Knox Real-Time Honeypot Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="cyber-grid"></div>
+
+    <header class="main-header">
+        <div class="brand">
+            <i class="fa-solid fa-shield-halved logo-icon"></i>
+            <div>
+                <h1>KNOCK-KNOX</h1>
+                <span class="subtitle">ADVANCED HTTP HONEYPOT TELEMETRY</span>
+            </div>
+        </div>
+        <div class="header-controls">
+            <button id="geiger-btn" class="glow-control active" title="Toggle Geiger-Counter Clicks">
+                <i class="fa-solid fa-volume-high"></i><span class="control-text"> GEIGER AUDIO</span>
+            </button>
+            <button id="pause-btn" class="glow-control" title="Pause Live Stream">
+                <i class="fa-solid fa-pause"></i><span class="control-text"> PAUSE STREAM</span>
+            </button>
+            <span class="status-indicator">
+                <span class="pulse-dot"></span><span class="control-text"> LIVE</span>
+            </span>
+        </div>
+    </header>
+
+    <main class="dashboard-grid">
+
+        <!-- TOP ROW: metrics + globe + stats -->
+        <section class="panel left-panel glassmorphic">
+            <h2 class="panel-title"><i class="fa-solid fa-chart-line"></i> TELEMETRY OVERVIEW</h2>
+            <div class="metrics-grid">
+                <div class="metric-card">
+                    <span class="metric-label">TOTAL REQUESTS</span>
+                    <span id="total-requests" class="metric-value text-glow">0</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-label">ATTACKS / MIN</span>
+                    <span id="rpm" class="metric-value text-glow-green">0.0</span>
+                </div>
+            </div>
+            <div class="timer-card">
+                <span class="timer-label">TIME SINCE LAST INCIDENT</span>
+                <span id="last-incident-timer" class="timer-value text-glow-red">0.0s</span>
+            </div>
+            <div class="search-box">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="search-input" placeholder="Search all logs by IP, path, exploit…">
+                <button id="clear-search-btn" class="hidden"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+        </section>
+
+        <section class="globe-panel">
+            <div id="globe-container"></div>
+            <div class="globe-overlay glassmorphic">
+                <p><i class="fa-solid fa-circle-info"></i> Drag to rotate · Scroll to zoom · Manual rotation pauses feed</p>
+            </div>
+        </section>
+
+        <section class="panel right-panel glassmorphic">
+            <div class="stats-tabs" role="tablist">
+                <button class="tab-btn active" data-tab="tab-exploits">EXPLOITS</button>
+                <button class="tab-btn" data-tab="tab-ips">IPS</button>
+                <button class="tab-btn" data-tab="tab-creds">CREDS</button>
+                <button class="tab-btn" data-tab="tab-geo">GEO</button>
+                <button class="tab-btn" data-tab="tab-ua">UA</button>
+                <button class="tab-btn" data-tab="tab-methods">METHOD</button>
+                <button class="tab-btn" data-tab="tab-payloads">PAYLOAD</button>
+            </div>
+            <div class="tab-content active" id="tab-exploits">
+                <h3 class="panel-subtitle">Top Attempted Exploits</h3>
+                <div class="stats-list" id="exploits-list"></div>
+            </div>
+            <div class="tab-content" id="tab-ips">
+                <h3 class="panel-subtitle">Top Attacking IPs</h3>
+                <div class="stats-list" id="ips-list"></div>
+            </div>
+            <div class="tab-content" id="tab-creds">
+                <h3 class="panel-subtitle">Top Leaked Credentials</h3>
+                <div class="stats-list" id="creds-list"></div>
+            </div>
+            <div class="tab-content" id="tab-geo">
+                <h3 class="panel-subtitle">Top Attack Sources</h3>
+                <div class="stats-list" id="geo-list"></div>
+            </div>
+            <div class="tab-content" id="tab-ua">
+                <h3 class="panel-subtitle">Top User Agents</h3>
+                <div class="stats-list" id="ua-list"></div>
+            </div>
+            <div class="tab-content" id="tab-methods">
+                <h3 class="panel-subtitle">HTTP Methods</h3>
+                <div class="stats-list" id="methods-list"></div>
+            </div>
+            <div class="tab-content" id="tab-payloads">
+                <h3 class="panel-subtitle">Payload Size Distribution</h3>
+                <div class="stats-list" id="payload-size-list"></div>
+                <h3 class="panel-subtitle" style="margin-top:16px">Top Repeated Payload Hashes</h3>
+                <div class="stats-list" id="payload-hash-list"></div>
+            </div>
+        </section>
+
+        <!-- BOTTOM ROW: live feed -->
+        <section class="panel log-panel glassmorphic">
+            <div class="log-panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-list-ul"></i> <span id="feed-title">LIVE FEED (LAST 50)</span></h2>
+                <button id="columns-btn" class="glow-control" title="Configure visible columns">
+                    <i class="fa-solid fa-table-columns"></i><span class="control-text"> COLUMNS</span>
+                </button>
+            </div>
+            <div class="log-table-container">
+                <table class="log-table">
+                    <thead id="log-thead"></thead>
+                    <tbody id="log-body"></tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Request Inspector — slide-over drawer -->
+    <div id="inspector-drawer" class="inspector-drawer hidden">
+        <div class="inspector-drawer-inner glassmorphic">
+            <div class="inspector-header">
+                <h3><i class="fa-solid fa-terminal"></i> REQUEST INSPECTOR</h3>
+                <button id="close-inspector-btn" title="Close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="inspector-content" class="inspector-content"></div>
+        </div>
+    </div>
+    <div id="inspector-backdrop" class="inspector-backdrop hidden"></div>
+
+    <!-- Column Picker Modal -->
+    <div id="columns-modal" class="modal-overlay hidden">
+        <div class="modal-box glassmorphic">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-table-columns"></i> Configure Table Columns</h3>
+                <button id="close-columns-modal-btn"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body" id="columns-checklist"></div>
+            <div class="modal-footer">
+                <button id="columns-reset-btn" class="glow-control">Reset Defaults</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Column configuration — must load before bundle.js -->
+    <script>
+    function _kkEscapeHtml(str) {
+        return String(str)
+            .replace(/&/g,"&amp;").replace(/</g,"&lt;")
+            .replace(/>/g,"&gt;").replace(/"/g,"&quot;")
+            .replace(/'/g,"&#039;");
+    }
+    const KK_ALL_COLUMNS = [
+        { key:'timestamp',    label:'TIMESTAMP',     render: r=>`${r.timestamp.substring(0,10)} ${new Date(r.timestamp).toLocaleTimeString()}` },
+        { key:'source_ip',    label:'SOURCE IP',     render: r=>`<span class="ip-text">${r.source_ip}</span>` },
+        { key:'country',      label:'COUNTRY',       render: r=>`<span class="flag-icon" style="background-image:url('https://flagcdn.com/16x12/${r.country_code.toLowerCase()}.png')"></span> ${r.country}` },
+        { key:'country_code', label:'CC',            render: r=>r.country_code },
+        { key:'isp',          label:'ISP',           render: r=>`<span class="path-text" title="${_kkEscapeHtml(r.isp)}">${_kkEscapeHtml(r.isp)}</span>` },
+        { key:'method',       label:'METHOD',        render: r=>`<span class="method-tag ${r.method}">${r.method}</span>` },
+        { key:'path',         label:'PATH',          render: r=>`<span class="path-text" title="${_kkEscapeHtml(r.path)}">${_kkEscapeHtml(r.path)}</span>` },
+        { key:'hostname',     label:'HOSTNAME',      render: r=>`<span class="path-text" title="${_kkEscapeHtml(r.hostname)}">${_kkEscapeHtml(r.hostname)}</span>` },
+        { key:'exploit_name', label:'EXPLOIT',       render: r=>r.exploit_name?`<span class="exploit-tag" title="${_kkEscapeHtml(r.cve||'')}">${_kkEscapeHtml(r.exploit_name)}</span>`:`<span class="dim">None</span>` },
+        { key:'cve',          label:'CVE',           render: r=>r.cve?`<span class="exploit-tag">${_kkEscapeHtml(r.cve)}</span>`:`<span class="dim">-</span>` },
+        { key:'credentials',  label:'CREDENTIALS',   render: r=>(r.username||r.password)?`<span class="credentials-tag">${_kkEscapeHtml(r.username||'')}:${_kkEscapeHtml(r.password||'')}</span>`:`<span class="dim">None</span>` },
+        { key:'username',     label:'USERNAME',      render: r=>r.username?_kkEscapeHtml(r.username):`<span class="dim">-</span>` },
+        { key:'password',     label:'PASSWORD',      render: r=>r.password?_kkEscapeHtml(r.password):`<span class="dim">-</span>` },
+        { key:'user_agent',   label:'USER AGENT',    render: r=>`<span class="path-text" title="${_kkEscapeHtml(r.user_agent)}">${_kkEscapeHtml(r.user_agent)}</span>` },
+        { key:'payload_size', label:'SIZE',          render: r=>`${r.payload_size} B` },
+        { key:'payload_hash', label:'HASH',          render: r=>`<span class="path-text mono-xs" title="${r.payload_hash}">${r.payload_hash.substring(0,12)}\u2026</span>` },
+        { key:'payload',      label:'PAYLOAD',       render: r=>r.payload?`<span class="path-text" title="${_kkEscapeHtml(r.payload)}">${_kkEscapeHtml(r.payload.substring(0,40))}${r.payload.length>40?'\u2026':''}</span>`:`<span class="dim">-</span>` },
+        { key:'latitude',     label:'LAT',           render: r=>r.latitude.toFixed(3) },
+        { key:'longitude',    label:'LNG',           render: r=>r.longitude.toFixed(3) },
+    ];
+    const KK_DEFAULT_KEYS = ['timestamp','source_ip','country','method','path','exploit_name','credentials'];
+    const KK_STORAGE_KEY  = 'kk2_column_config';
+    let _kkActiveKeys = (function(){
+        try {
+            const s = JSON.parse(localStorage.getItem(KK_STORAGE_KEY)||'null');
+            if(Array.isArray(s)&&s.length&&s.every(k=>KK_ALL_COLUMNS.find(c=>c.key===k))) return s;
+        } catch(_){}
+        return [...KK_DEFAULT_KEYS];
+    })();
+    window.kkGetActiveColumns = ()=>_kkActiveKeys.map(k=>KK_ALL_COLUMNS.find(c=>c.key===k)).filter(Boolean);
+    function kkRenderTableHeader(){
+        const thead=document.getElementById('log-thead');
+        thead.innerHTML=`<tr>${window.kkGetActiveColumns().map(c=>`<th>${c.label}</th>`).join('')}</tr>`;
+    }
+    function kkBuildModal(){
+        const list=document.getElementById('columns-checklist');
+        list.innerHTML=KK_ALL_COLUMNS.map(col=>{
+            const chk=_kkActiveKeys.includes(col.key)?'checked':'';
+            return `<label class="col-check-label"><input type="checkbox" class="col-checkbox" data-key="${col.key}" ${chk}><span>${col.label}</span></label>`;
+        }).join('');
+        list.querySelectorAll('.col-checkbox').forEach(cb=>{
+            cb.addEventListener('change',()=>{
+                _kkActiveKeys=Array.from(list.querySelectorAll('.col-checkbox:checked')).map(el=>el.dataset.key);
+                localStorage.setItem(KK_STORAGE_KEY,JSON.stringify(_kkActiveKeys));
+                kkRenderTableHeader();
+                if(typeof renderLogTable==='function') renderLogTable();
+            });
+        });
+    }
+    document.addEventListener('DOMContentLoaded',()=>{
+        kkRenderTableHeader();
+        document.getElementById('columns-btn').addEventListener('click',()=>{ kkBuildModal(); document.getElementById('columns-modal').classList.remove('hidden'); });
+        document.getElementById('close-columns-modal-btn').addEventListener('click',()=>document.getElementById('columns-modal').classList.add('hidden'));
+        document.getElementById('columns-reset-btn').addEventListener('click',()=>{
+            _kkActiveKeys=[...KK_DEFAULT_KEYS];
+            localStorage.setItem(KK_STORAGE_KEY,JSON.stringify(_kkActiveKeys));
+            kkBuildModal(); kkRenderTableHeader();
+            if(typeof renderLogTable==='function') renderLogTable();
+        });
+        document.getElementById('columns-modal').addEventListener('click',e=>{ if(e.target.id==='columns-modal') document.getElementById('columns-modal').classList.add('hidden'); });
+    });
+    </script>
+
+    <script src="/static/bundle.js?v=5"></script>
+</body>
+</html>
