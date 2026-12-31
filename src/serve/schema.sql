@@ -1,0 +1,73 @@
+-- Repeated values are stored once and referenced by number.
+CREATE TABLE IF NOT EXISTS path   (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, val TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ua     (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, val TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS host   (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, val TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tls    (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, val TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS headers(id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, val TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS body   (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, val BLOB NOT NULL);
+-- A path without its query, decoded and lower-cased, so spelling variants count as one.
+CREATE TABLE IF NOT EXISTS norm   (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, val TEXT NOT NULL,
+  first INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, n INTEGER NOT NULL DEFAULT 0,
+  srcs INTEGER NOT NULL DEFAULT 0, named INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS norm_first ON norm(first);
+CREATE TABLE IF NOT EXISTS norm_src(norm INTEGER, src INTEGER, PRIMARY KEY(norm, src)) WITHOUT ROWID;
+
+-- AUTOINCREMENT, so a new address never takes the number, and the history, of a forgotten one.
+CREATE TABLE IF NOT EXISTS source(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL UNIQUE, cc TEXT NOT NULL, city TEXT NOT NULL,
+  asn INTEGER NOT NULL, org TEXT NOT NULL, own INTEGER NOT NULL,
+  first INTEGER NOT NULL, last INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS rule(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, cve TEXT, purpose TEXT NOT NULL, grp INTEGER NOT NULL,
+  first INTEGER, last INTEGER, n INTEGER NOT NULL DEFAULT 0);
+
+CREATE TABLE IF NOT EXISTS event(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, src INTEGER NOT NULL,
+  method TEXT NOT NULL, scheme TEXT NOT NULL, port INTEGER NOT NULL, proto TEXT NOT NULL, sni TEXT NOT NULL,
+  xff TEXT NOT NULL, host INTEGER NOT NULL, path INTEGER NOT NULL, norm INTEGER NOT NULL, ua INTEGER NOT NULL,
+  tls INTEGER NOT NULL, headers INTEGER NOT NULL, body INTEGER, body_len INTEGER NOT NULL,
+  purpose TEXT NOT NULL, grp INTEGER NOT NULL, own INTEGER NOT NULL, private INTEGER NOT NULL,
+  flags INTEGER NOT NULL, rules TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS event_ts ON event(ts);
+CREATE INDEX IF NOT EXISTS event_src ON event(src, ts);
+CREATE INDEX IF NOT EXISTS event_norm ON event(norm, ts);
+CREATE INDEX IF NOT EXISTS event_grp ON event(grp, ts);
+CREATE INDEX IF NOT EXISTS event_path ON event(path);
+CREATE INDEX IF NOT EXISTS event_host ON event(host, ts);
+CREATE INDEX IF NOT EXISTS event_ua ON event(ua, ts);
+CREATE INDEX IF NOT EXISTS event_tls ON event(tls);
+CREATE INDEX IF NOT EXISTS event_headers ON event(headers);
+CREATE INDEX IF NOT EXISTS event_body ON event(body) WHERE body IS NOT NULL;
+CREATE TABLE IF NOT EXISTS event_rule(rule INTEGER, event INTEGER, PRIMARY KEY(rule, event)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS event_rule_event ON event_rule(event);
+
+CREATE TABLE IF NOT EXISTS cred(
+  id INTEGER PRIMARY KEY, user TEXT NOT NULL, secret TEXT NOT NULL, place TEXT NOT NULL,
+  first INTEGER NOT NULL, last INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, UNIQUE(user, secret, place));
+CREATE TABLE IF NOT EXISTS cred_event(cred INTEGER, event INTEGER, src INTEGER, PRIMARY KEY(cred, event)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS cred_event_event ON cred_event(event);
+CREATE TABLE IF NOT EXISTS token(
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, fp TEXT, kind TEXT NOT NULL, own INTEGER NOT NULL,
+  masked INTEGER NOT NULL, shown TEXT NOT NULL, len INTEGER NOT NULL, app TEXT NOT NULL,
+  first INTEGER NOT NULL, last INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, rotated INTEGER);
+CREATE INDEX IF NOT EXISTS token_fp ON token(fp);
+CREATE TABLE IF NOT EXISTS token_event(token INTEGER, event INTEGER, src INTEGER, PRIMARY KEY(token, event)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS token_event_event ON token_event(event);
+CREATE TABLE IF NOT EXISTS token_day(token INTEGER, day INTEGER, n INTEGER NOT NULL, PRIMARY KEY(token, day)) WITHOUT ROWID;
+-- Which kinds of software sent a token under each client ID. Two kinds means it was copied.
+CREATE TABLE IF NOT EXISTS token_agent(token INTEGER, client TEXT, agent TEXT, src INTEGER, first INTEGER, last INTEGER, n INTEGER,
+  PRIMARY KEY(token, client, agent)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS token_agent_src ON token_agent(src);
+
+-- Totals counted as requests arrive. Pages read these instead of scanning events.
+CREATE TABLE IF NOT EXISTS src_hour(hour INTEGER, src INTEGER, own INTEGER, grp INTEGER, n INTEGER NOT NULL,
+  PRIMARY KEY(hour, src, own, grp)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS src_hour_src ON src_hour(src, hour, grp, own, n);
+CREATE TABLE IF NOT EXISTS rule_hour(hour INTEGER, rule INTEGER, src INTEGER, n INTEGER NOT NULL,
+  PRIMARY KEY(hour, rule, src)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS rule_hour_rule ON rule_hour(rule, hour, src, n);
+CREATE TABLE IF NOT EXISTS dim_day(day INTEGER, dim INTEGER, own INTEGER, ref INTEGER, n INTEGER NOT NULL,
+  PRIMARY KEY(day, dim, own, ref)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS dim_day_ref ON dim_day(dim, ref, n);
+CREATE TABLE IF NOT EXISTS suppressed(hour INTEGER, src INTEGER, n INTEGER NOT NULL, PRIMARY KEY(hour, src)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS health(hour INTEGER PRIMARY KEY, received INTEGER, dropped INTEGER, malformed INTEGER);

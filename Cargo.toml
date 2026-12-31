@@ -1,20 +1,32 @@
 [package]
-name = "knockknock2"
-version = "0.1.0"
+name = "knock-knox"
+version = "1.0.0"
 edition = "2024"
+rust-version = "1.90"
+description = "A small HTTP honeypot that has no network access"
+publish = false
 
 [dependencies]
-tokio = { version = "1", features = ["full"] }
-axum = { version = "0.7", features = ["ws"] }
-tower-http = { version = "0.5", features = ["fs", "cors", "trace"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-reqwest = { version = "0.12", features = ["json", "blocking", "stream"] }
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }
-maxminddb = "0.28"
-fancy-regex = "0.13"
-sha2 = "0.10"
-chrono = { version = "0.4", features = ["serde"] }
-once_cell = "1.19"
-base64 = "0.22"
-serde_urlencoded = "0.7"
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query", "form"] }
+base64 = "0.23.1"
+form_urlencoded = "1.2.3"
+futures-util = { version = "0.3.34", default-features = false }
+jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
+maxminddb = "0.35.0"
+percent-encoding = "2.3.2"
+regex = "1.13.2"
+rusqlite = { version = "0.44.0", features = ["bundled", "hooks"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sha2 = "0.11.3"
+tokio = { version = "1.55.1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "sync", "macros", "signal"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

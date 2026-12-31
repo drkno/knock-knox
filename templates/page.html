@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title }} · Honeypot</title>
+<link rel="icon" href="/static/icon.svg"><link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script>
+</head>
+<body>
+<header><nav class="nav" aria-label="Main"><b>Honeypot</b>
+{%- for (href, label) in nav_items %}<a href="{{ href }}"{% if href.eq_ignore_ascii_case(nav) %} class="on" aria-current="page"{% endif %}>{{ label }}</a>{% endfor -%}
+<button type="button" id="theme" hidden>Light / dark</button></nav></header>
+<main>
+{% if let Some((href, label)) = back %}<p class="back"><a href="{{ href }}">← {{ label }}</a></p>{% endif %}
+<div class="top"><div class="ttl"><h1{% if mono_title %} class="m"{% endif %}>{{ title }}</h1>
+{% if !tags.is_empty() %}<p class="tags">{% for (dot, t) in tags %}<span class="tag">{% if let Some(g) = dot %}<i class="dot g{{ g }}"></i>{% endif %}{{ t }}</span>{% endfor %}</p>{% endif %}
+{% if !sub.is_empty() %}<p class="sub">{{ sub }}</p>{% endif %}</div>
+{% if !ranges.is_empty() || own.is_some() %}<div class="filters">
+{% if !ranges.is_empty() %}<span class="seg" role="group" aria-label="Period">{% for l in ranges %}<a href="{{ l.href }}"{% if l.on %} class="on" aria-current="true"{% endif %}>{{ l.label }}</a>{% endfor %}</span>{% endif %}
+{% if let Some(l) = own %}<a class="btn" href="{{ l.href }}">{{ l.label }}</a>{% endif %}
+</div>{% endif %}</div>
+{% if let Some((href, label)) = action %}<form method="post" action="{{ href }}" class="act"><button class="p">{{ label }}</button></form>{% endif %}
+{% if let Some((text, href, label)) = alert %}<p class="alert" role="status"><span aria-hidden="true">▲</span> {{ text }} <a href="{{ href }}">{{ label }}</a></p>{% endif %}
+{% for row in rows %}<div class="grid{% if row.len() == 2 %} g2{% endif %}">
+{% for c in row %}
+{% match c.body %}
+{% when Body::Tiles with (tiles) %}<div class="tiles">{% for t in tiles %}<a class="card tile" href="{{ t.href }}"><span class="l">{{ t.label }}</span><span class="v">{{ t.value }}</span><span class="d">{{ t.note }}</span></a>{% endfor %}</div>
+{% when _ %}
+<section class="card">{% if !c.title.is_empty() %}<h2>{{ c.title }}</h2>{% endif %}{% if !c.sub.is_empty() %}<p class="sub">{{ c.sub }}</p>{% endif %}
+{% match c.body %}
+{% when Body::Table with (t) %}
+{% if t.rows.is_empty() %}<p class="t2">{{ t.empty }}</p>{% else %}<div class="scroll"><table><thead><tr>{% for h in t.heads %}<th{% if h.starts_with('#') %} class="n"{% endif %}>{{ h.trim_start_matches('#') }}</th>{% endfor %}</tr></thead><tbody>
+{% for r in t.rows %}<tr>{% for x in r %}<td class="{{ x.class }}">{% if let Some(g) = x.dot %}<i class="dot g{{ g }}"></i> {% endif %}{% if x.href.is_empty() %}{{ x.text }}{% else %}<a href="{{ x.href }}">{{ x.text }}</a>{% endif %}{% if !x.sub.is_empty() %}<div class="t2 s">{{ x.sub }}</div>{% endif %}{% if let Some(w) = x.bar %}<svg class="bar" aria-hidden="true"><rect width="{{ w }}%" height="6"></rect></svg>{% endif %}</td>{% endfor %}</tr>
+{% endfor %}</tbody></table></div>{% endif %}
+{% when Body::Chart with (ch) %}
+{% if ch.columns.is_empty() %}<p class="t2">No requests in this period.</p>{% else %}
+{% if ch.legend.len() > 1 %}<div class="legend">{% for (g, n) in ch.legend %}<span><i class="dot g{{ g }}"></i>{{ n }}</span>{% endfor %}</div>{% endif %}
+<div class="plot"><div class="y" aria-hidden="true">{% for l in ch.y %}<span>{{ l }}</span>{% endfor %}</div>
+<svg viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-label="{{ ch.label }}">
+{% for l in ch.y %}<line class="gl" x1="0" x2="1000" y1="{{ loop.index0 * 200 / (ch.y.len() - 1) }}" y2="{{ loop.index0 * 200 / (ch.y.len() - 1) }}"></line>{% endfor %}
+{% for r in ch.rects %}<rect class="g{{ r.g }}" x="{{ r.x }}" y="{{ r.y }}" width="{{ r.w }}" height="{{ r.h }}"></rect>{% endfor %}
+{% for x in ch.columns %}<rect class="hit" x="{{ x.x }}" y="0" width="{{ x.w }}" height="200" data-t="{{ x.label }}" data-n="{{ x.total }}" data-v="{{ x.detail }}"></rect>{% endfor %}
+</svg></div><div class="x" aria-hidden="true">{% for l in ch.x %}<span>{{ l }}</span>{% endfor %}</div>
+<details><summary>Show as table</summary><div class="scroll"><table><thead><tr><th>Time</th>{% for (_, n) in ch.legend %}<th class="n">{{ n }}</th>{% endfor %}<th class="n">Total</th></tr></thead><tbody>
+{% for x in ch.columns %}<tr><td class="nw">{{ x.label }}</td>{% for v in x.cells %}<td class="n">{{ v }}</td>{% endfor %}<td class="n">{{ x.total }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+{% when Body::Facts with (f) %}<dl class="kv">{% for (k, x) in f %}<dt>{{ k }}</dt><dd class="{{ x.class }}">{% if x.href.is_empty() %}{{ x.text }}{% else %}<a href="{{ x.href }}">{{ x.text }}</a>{% endif %}{% if !x.sub.is_empty() %} <span class="t2">{{ x.sub }}</span>{% endif %}</dd>{% endfor %}</dl>
+{% when Body::Pre with (s) %}<pre>{{ s }}</pre>
+{% when Body::Text with (ps) %}{% for p in ps %}<p>{{ p }}</p>{% endfor %}
+{% when Body::Steps with (ps) %}<ol>{% for p in ps %}<li>{{ p }}</li>{% endfor %}</ol>
+{% when Body::Links with (ls) %}<p class="links">{% for (href, label) in ls %}<a href="{{ href }}">{{ label }}</a>{% endfor %}</p>
+{% when Body::Search with { q, by, r, own, error, options } %}
+<form class="q" action="/explore"><input type="hidden" name="r" value="{{ r }}">{% if *own %}<input type="hidden" name="own" value="1">{% endif %}<input name="q" value="{{ q }}" aria-label="Search" placeholder='path:.env country:US -org:google body:"wget"' autocomplete="off" spellcheck="false">
+<select name="by" aria-label="Group by">{% for (v, l) in options %}<option value="{{ v }}"{% if v.eq_ignore_ascii_case(by) %} selected{% endif %}>{{ l }}</option>{% endfor %}</select><button class="p">Search</button></form>
+{% if !error.is_empty() %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+<details><summary>Search help</summary><p>Plain words match the path. Put a minus sign in front of a filter to exclude it. Quotes match a whole value, spaces included: <span class="m">org:"Google LLC"</span>. In <span class="m">header:</span> and <span class="m">body:</span> they match a phrase.</p>
+<p class="m">ip: 1.2.3.4 or 1.2.* &nbsp; asn: &nbsp; org: &nbsp; country: &nbsp; host: &nbsp; path: &nbsp; ua: &nbsp; method: &nbsp; header: &nbsp; body: &nbsp; rule: &nbsp; cve: &nbsp; cat: &nbsp; purpose: &nbsp; on: 2026-12-31 &nbsp; own: yes</p>
+<p>Categories: exploits, secrets, logins, devices, proxy, scanning, unclassified.</p></details>
+{% when Body::Checker %}<form class="q" id="check"><input type="password" autocomplete="off" aria-label="Token" placeholder="Paste a token"><button class="p">Check</button></form><p id="answer" role="status"></p><p class="t2 s">The token never leaves this browser. Only its fingerprint is compared.</p><noscript><p>This check needs JavaScript.</p></noscript>
+{% when Body::Live with { own } %}<div class="scroll"><table><tbody id="live" data-own="{{ own }}"></tbody></table></div><p class="t2" id="waiting">Waiting for the next request.</p>
+{% when Body::Tiles with (_t) %}
+{% endmatch %}</section>
+{% endmatch %}
+{% endfor %}</div>
+{% endfor %}
+</main><div class="tip" id="tip"></div>
+</body></html>
