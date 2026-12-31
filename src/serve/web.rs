@@ -352,8 +352,9 @@ async fn overview(State(app): State<App>, Query(q): Query<Params>) -> Out {
                 "Nothing new yet. This needs at least two days of history.")).sub("New paths, most widely tried first"),
             top_rules(db, &v, 10)?,
         ]);
-        p.rows.push(vec![top_sources(db, &v, 10)?, top_dim(db, &v, DIM_HOST, "Targeted names", "What the request asked for", 10)?]);
-        p.rows.push(vec![top_dim(db, &v, DIM_PATH, "Top paths", "Spelling variants are counted together", 12)?, card("Live", Body::Live { own: v.own })]);
+        p.rows.push(vec![countries(db, &v, 10)?, top_sources(db, &v, 10)?]);
+        p.rows.push(vec![top_dim(db, &v, DIM_HOST, "Targeted names", "What the request asked for", 10)?, top_dim(db, &v, DIM_PATH, "Top paths", "Spelling variants are counted together", 10)?]);
+        p.rows.push(vec![card("Live", Body::Live { own: v.own })]);
         Ok(p)
     })
     .await
@@ -371,6 +372,27 @@ fn top_rules(db: &Connection, v: &View, limit: i64) -> Sql<Card> {
     Ok(card("Top attacks", table(&["Attack", "#Addresses", "#Requests"],
         r.iter().map(|(id, name, g, n, s)| vec![cell(name).dot(*g).link(link(id)).bar(*n, max), number(*s), number(*n)]).collect(),
         "No named attacks in this period.")).sub("A request can match more than one"))
+}
+
+/// Where requests came from. Shares are of every request in the period, so the bars can be compared.
+fn countries(db: &Connection, v: &View, limit: i64) -> Sql<Card> {
+    let all = rows(
+        db,
+        "SELECT s.cc,count(*),sum(x.n) n,sum(x.b) FROM (SELECT src,sum(n) n,sum(CASE WHEN grp<=4 THEN n ELSE 0 END) b FROM src_hour WHERE hour>=?1 AND own<=?2 GROUP BY src) x
+         JOIN source s ON s.id=x.src GROUP BY s.cc ORDER BY n DESC,s.cc",
+        params![v.hour(), v.max_own()],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)),
+    )?;
+    let total = all.iter().map(|x| x.2).sum::<i64>().max(1);
+    let max = all.first().map_or(1, |x| x.2);
+    let known = all.iter().filter(|x| x.0 != "ZZ").count();
+    let shown = all.iter().take(limit as usize).map(|(cc, a, n, b)| {
+        let share = 100.0 * *n as f64 / total as f64;
+        let share = if share < 0.1 { "under 0.1%".into() } else { format!("{share:.1}%") };
+        vec![cell(country(cc)).link(v.find("country", cc)).bar(*n, max), number(*a), number(*b), Cell { sub: share, ..number(*n) }]
+    }).collect();
+    let sub = format!("{}. Mostly shows where cloud providers are", if known == 1 { "1 country".into() } else { format!("{known} countries") });
+    Ok(card("Requests by country", table(&["Country", "#Addresses", "#Attacks", "#Requests"], shown, "No requests in this period.")).sub(sub))
 }
 
 fn top_sources(db: &Connection, v: &View, limit: i64) -> Sql<Card> {
@@ -734,16 +756,13 @@ async fn sources(State(app): State<App>, Query(q): Query<Params>) -> Out {
         v.controls(&mut p, "/sources");
         const FROM: &str = "FROM (SELECT src,sum(n) n,sum(CASE WHEN grp<=4 THEN n ELSE 0 END) b FROM src_hour WHERE hour>=?1 AND own<=?2 GROUP BY src) x JOIN source s ON s.id=x.src";
         let a = params![v.hour(), v.max_own()];
-        let g = |label: &'static str, key: &'static str, col: &str| -> Sql<Card> {
-            let r = rows(db, &format!("SELECT s.{col},count(*),sum(x.n) n,sum(x.b) {FROM} GROUP BY s.{col} ORDER BY n DESC LIMIT 15"), a,
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
-            let max = r.first().map_or(1, |x| x.2);
-            Ok(card(label, table(&["Name", "#Addresses", "#Attacks", "#Requests"], r.iter().map(|(k, c, n, b)| {
-                let name = if k.is_empty() || k == "ZZ" { "Unknown" } else { k };
-                vec![cell(name).link(v.find(key, k)).bar(*n, max), number(*c), number(*b), number(*n)]
-            }).collect(), "No requests in this period.")))
-        };
-        p.rows.push(vec![g("Networks", "org", "org")?, g("Countries", "country", "cc")?.sub("Mostly shows where cloud providers are")]);
+        let r = rows(db, &format!("SELECT s.org,count(*),sum(x.n) n,sum(x.b) {FROM} GROUP BY s.org ORDER BY n DESC LIMIT 15"), a,
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
+        let max = r.first().map_or(1, |x| x.2);
+        let networks = card("Networks", table(&["Name", "#Addresses", "#Attacks", "#Requests"], r.iter().map(|(k, c, n, b)| {
+            vec![cell(if k.is_empty() { "Unknown" } else { k }).link(v.find("org", k)).bar(*n, max), number(*c), number(*b), number(*n)]
+        }).collect(), "No requests in this period."));
+        p.rows.push(vec![networks, countries(db, &v, 15)?]);
         let r = rows(db, &format!("SELECT s.ip,s.org,s.cc,x.n,x.b,s.first,s.last {FROM} ORDER BY x.n DESC LIMIT 200"), a, |r| {
             let ip: String = r.get(0)?;
             Ok(vec![address(&ip), cell(place(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?)), number(r.get(4)?), number(r.get(3)?), time(r.get(5)?), time(r.get(6)?)])
@@ -987,6 +1006,31 @@ mod tests {
     fn csv_cells_cannot_become_formulas() {
         assert_eq!(csv("=cmd|'/c calc'!A1"), "\"'=cmd|'/c calc'!A1\"");
         assert_eq!(csv("a\"b"), "\"a\"\"b\"");
+    }
+
+    #[test]
+    fn requests_are_counted_by_country() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        let hour = now_ms() / HOUR;
+        // Address, country, your own traffic, category, requests.
+        for (id, cc, own, grp, n) in [(1, "US", 0, 1, 60), (2, "US", 0, 5, 30), (3, "NZ", 0, 5, 9), (4, "ZZ", 0, 5, 1), (5, "NZ", 1, 5, 500)] {
+            db.execute("INSERT INTO source(id,ip,cc,city,asn,org,own,first,last) VALUES(?1,?1,?2,'',0,'',?3,0,0)", params![id, cc, own]).unwrap();
+            db.execute("INSERT INTO src_hour VALUES(?1,?2,?3,?4,?5)", params![hour, id, own, grp, n]).unwrap();
+        }
+        let v = View::new(&HashMap::new(), "24h");
+        let c = countries(&db, &v, 10).unwrap();
+        let Body::Table(t) = c.body else { panic!() };
+        let got: Vec<Vec<&str>> = t.rows.iter().map(|r| r.iter().map(|c| c.text.as_str()).chain([r[3].sub.as_str()]).collect()).collect();
+        assert_eq!(got, [["United States", "2", "60", "90", "90.0%"], ["New Zealand", "1", "0", "9", "9.0%"], ["Unknown", "1", "0", "1", "1.0%"]]);
+        assert!(c.sub.starts_with("2 countries."), "{}", c.sub);
+    }
+
+    #[test]
+    fn country_names() {
+        for (cc, name) in [("NZ", "New Zealand"), ("ZZ", "Unknown"), ("", "Unknown"), ("Q9", "Q9")] {
+            assert_eq!(country(cc), name);
+        }
     }
 
     #[test]

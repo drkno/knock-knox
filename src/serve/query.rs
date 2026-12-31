@@ -168,6 +168,7 @@ pub fn describe(by: &str, v: &str) -> String {
     match by {
         "purpose" => view::purpose_label(v).to_string(),
         _ if v.is_empty() => "(none)".into(),
+        "country" => view::country(v).into(),
         "ip" if v == "0.0.0.0" => "Unknown address".into(),
         _ => v.to_string(),
     }

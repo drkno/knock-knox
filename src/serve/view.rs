@@ -109,6 +109,14 @@ pub fn ago(ts: i64) -> String {
     }
 }
 
+/// The English name for a two-letter country code, or the code itself if it has none.
+pub fn country(cc: &str) -> &str {
+    if cc.is_empty() || cc == "ZZ" {
+        return "Unknown";
+    }
+    include_str!("countries.txt").lines().filter_map(|l| l.split_once(' ')).find(|c| c.0 == cc).map_or(cc, |c| c.1)
+}
+
 pub fn purpose_label(p: &str) -> &str {
     match p {
         "rce" => "Code execution",
