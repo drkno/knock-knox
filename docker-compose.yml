@@ -1,0 +1,38 @@
+# Two containers from one image, neither with any network. See README.md for the folders.
+x-locked-down: &locked-down
+  image: ghcr.io/drkno/knock-knox:latest   # pin to a digest once you have one you trust
+  network_mode: none
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 64
+  restart: unless-stopped
+
+services:
+  hp-collect:
+    <<: *locked-down
+    command: ["collect"]
+    user: "10001:10000"
+    mem_limit: 128m
+    volumes:
+      - ./run/in:/run/hp-in              # shared with nginx
+      - ./run/events:/run/hp-events
+    healthcheck:
+      test: ["CMD", "/knock-knox", "healthcheck", "collect"]
+
+  hp-serve:
+    <<: *locked-down
+    command: ["serve"]
+    user: "10002:10000"
+    mem_limit: 768m                      # about 200 MB in use, mostly the GeoIP databases
+    environment:
+      TZ: Australia/Sydney
+      UI_HOSTS: honeypot.example.com     # the only name the dashboard answers to
+      # OWN_EXTRA: 203.0.113.7           # your monitors and other addresses of yours
+    volumes:
+      - ./run/events:/run/hp-events
+      - ./run/ui:/run/hp-ui              # shared with nginx
+      - ./data:/data
+      - ./geoip:/geoip:ro                # optional newer GeoIP files
+    healthcheck:
+      test: ["CMD", "/knock-knox", "healthcheck", "serve"]
