@@ -72,6 +72,10 @@ Requests are stored in full: headers, body (first 64 KB), and any usernames, pas
 
 Passwords sent to a name you don't serve are stored as they arrived.
 
+## Imported requests
+
+Requests copied in from an older honeypot are labelled, because it may have recorded less. Two bits of `event.flags` mark them: 64 for imported, and 128 for an address the visitor could have faked. In Explore, `imported:no` and `forgeable:no` leave them out.
+
 ## Attack rules
 
 - `rules/http_exploits.json` is the attack database from [knock-knock](https://github.com/djkurlander/knock-knock) (MIT), unmodified.

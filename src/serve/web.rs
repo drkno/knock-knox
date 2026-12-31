@@ -382,8 +382,15 @@ fn top_sources(db: &Connection, v: &View, limit: i64) -> Sql<Card> {
     )?;
     let max = r.first().map_or(1, |x| x.3);
     Ok(card("Top addresses", table(&["Address", "#Attacks", "#Requests"],
-        r.iter().map(|(ip, org, cc, n, b)| vec![mono(ip).link(format!("/source/{ip}")).sub(place(org, cc)).bar(*n, max), number(*b), number(*n)]).collect(),
+        r.iter().map(|(ip, org, cc, n, b)| vec![address(ip).sub(place(org, cc)).bar(*n, max), number(*b), number(*n)]).collect(),
         "No requests in this period.")))
+}
+
+/// Stands for every request whose real address isn't known.
+const NO_IP: &str = "0.0.0.0";
+
+fn address(ip: &str) -> Cell {
+    if ip == NO_IP { cell("Unknown address") } else { mono(ip) }.link(format!("/source/{ip}"))
 }
 
 fn place(org: &str, cc: &str) -> String {
@@ -414,7 +421,7 @@ fn top_dim(db: &Connection, v: &View, dim: i64, title: &str, sub: &str, limit: i
 
 const LIST: &str = "SELECT e.id,e.ts,e.method,(SELECT val FROM path WHERE id=e.path),s.ip,s.org,s.cc,e.purpose,e.grp,
   (SELECT r.name FROM event_rule x JOIN rule r ON r.id=x.rule WHERE x.event=e.id ORDER BY r.grp LIMIT 1),
-  (SELECT val FROM host WHERE id=e.host),(SELECT val FROM ua WHERE id=e.ua),e.body_len
+  (SELECT val FROM host WHERE id=e.host),(SELECT val FROM ua WHERE id=e.ua),e.body_len,e.flags
   FROM event e JOIN source s ON s.id=e.src WHERE ";
 
 struct Item {
@@ -431,11 +438,12 @@ struct Item {
     host: String,
     ua: String,
     body_len: i64,
+    flags: u8,
 }
 fn item(r: &Row) -> Sql<Item> {
     Ok(Item {
         id: r.get(0)?, ts: r.get(1)?, method: r.get(2)?, path: r.get(3)?, ip: r.get(4)?, org: r.get(5)?, cc: r.get(6)?,
-        purpose: r.get(7)?, grp: r.get(8)?, rule: r.get(9)?, host: r.get(10)?, ua: r.get(11)?, body_len: r.get(12)?,
+        purpose: r.get(7)?, grp: r.get(8)?, rule: r.get(9)?, host: r.get(10)?, ua: r.get(11)?, body_len: r.get(12)?, flags: r.get(13)?,
     })
 }
 fn listing(items: &[Item]) -> Body {
@@ -443,7 +451,7 @@ fn listing(items: &[Item]) -> Body {
         items.iter().map(|i| vec![
             time(i.ts),
             mono(format!("{} {}", i.method, i.path)).link(format!("/request/{}", i.id)).sub(if i.host.is_empty() { "no hostname" } else { &i.host }),
-            mono(&i.ip).link(format!("/source/{}", i.ip)).sub(place(&i.org, &i.cc)),
+            address(&i.ip).sub(if i.ip == NO_IP { "not recorded".into() } else if i.flags & F_DOUBTFUL != 0 { format!("May be forged · {}", place(&i.org, &i.cc)) } else { place(&i.org, &i.cc) }),
             cell(i.rule.as_deref().unwrap_or(purpose_label(&i.purpose))).dot(i.grp),
         ]).collect(), "No requests match.")
 }
@@ -540,17 +548,18 @@ async fn export(State(app): State<App>, Query(q): Query<Params>) -> Out {
             let mut st = db.prepare(&format!("{LIST}{} ORDER BY e.ts DESC,e.id DESC LIMIT 50000", f.sql))?;
             let mut out = String::new();
             if !json {
-                out += "id,time,address,network,country,method,host,path,user_agent,purpose,attack,body_bytes\r\n";
+                out += "id,time,address,network,country,method,host,path,user_agent,purpose,attack,body_bytes,imported,address_may_be_forged\r\n";
             }
             let mut all = vec![];
             for i in st.query_map(params_from_iter(f.args), item)? {
                 let i = i?;
                 if json {
                     all.push(serde_json::json!({"id": i.id, "time": iso(i.ts), "address": i.ip, "network": i.org, "country": i.cc,
-                        "method": i.method, "host": i.host, "path": i.path, "user_agent": i.ua, "purpose": i.purpose, "attack": i.rule, "body_bytes": i.body_len}));
+                        "method": i.method, "host": i.host, "path": i.path, "user_agent": i.ua, "purpose": i.purpose, "attack": i.rule, "body_bytes": i.body_len,
+                        "imported": i.flags & F_IMPORTED != 0, "address_may_be_forged": i.flags & F_DOUBTFUL != 0}));
                 } else {
                     let c = [iso(i.ts), i.ip, i.org, i.cc, i.method, i.host, i.path, i.ua, i.purpose, i.rule.unwrap_or_default()].map(|s| csv(&s)).join(",");
-                    out += &format!("{},{c},{}\r\n", i.id, i.body_len);
+                    out += &format!("{},{c},{},{},{}\r\n", i.id, i.body_len, i.flags & F_IMPORTED != 0, i.flags & F_DOUBTFUL != 0);
                 }
             }
             Ok(if json { serde_json::Value::from(all).to_string() } else { out })
@@ -575,6 +584,7 @@ async fn request(State(app): State<App>, Path(id): Path<i64>) -> Out {
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?)),
         )?;
+        let imported = flags & F_IMPORTED != 0;
         let mut p = Page::new("/explore", format!("{} {}", i.method, i.path));
         p.mono_title = true;
         p.back = Some(("/explore", "Explore"));
@@ -583,6 +593,8 @@ async fn request(State(app): State<App>, Path(id): Path<i64>) -> Out {
         for (on, s) in [
             (own, "Your own traffic"),
             (private, "Values hidden, as this may be yours"),
+            (imported, "Imported"),
+            (flags & F_DOUBTFUL != 0 && i.ip != NO_IP, "Address may be forged"),
             (flags & F_MALFORMED != 0, "Not valid HTTP"),
             (flags & F_REFUSED != 0, "Refused by nginx, so only the first line is known"),
             (flags & F_PATH_CUT != 0, "Path shortened"),
@@ -595,13 +607,13 @@ async fn request(State(app): State<App>, Path(id): Path<i64>) -> Out {
         }
         let blank = |s: &str| if s.is_empty() { cell("Not recorded") } else { Cell { class: "m", ..cell(s) } };
         let mut to = vec![
-            ("Address", mono(&i.ip).link(format!("/source/{}", i.ip)).sub(place(&i.org, &i.cc))),
+            ("Address", address(&i.ip).sub(if i.ip == NO_IP { String::new() } else { place(&i.org, &i.cc) })),
             ("Hostname", blank(&i.host).link(explore("host", &i.host))),
-            ("Connection", cell(format!("{} {}{}", if scheme.is_empty() { "unknown" } else { &scheme }, proto, if port > 0 { format!(" on port {port}") } else { String::new() }))),
+            ("Connection", if imported && scheme.is_empty() { cell("Not recorded") } else { cell(format!("{} {}{}", if scheme.is_empty() { "unknown" } else { &scheme }, proto, if port > 0 { format!(" on port {port}") } else { String::new() })) }),
         ];
         if !sni.is_empty() { to.push(("TLS name", blank(&sni))); }
         if !tls.is_empty() { to.push(("TLS details", blank(&tls))); }
-        if !xff.is_empty() { to.push(("Claims to be", blank(&xff).sub("from X-Forwarded-For, which anyone can fake"))); }
+        if !xff.is_empty() { to.push(("Claims to be", blank(&xff).sub(if imported { "recorded as its address, but it can’t be real" } else { "from X-Forwarded-For, which anyone can fake" }))); }
         to.push(("User agent", blank(&i.ua).link(explore("ua", &i.ua))));
         to.push(("Rule set", cell(version)));
         let matched = rows(db, "SELECT r.id,r.name,r.cve,r.grp,r.purpose FROM event_rule x JOIN rule r ON r.id=x.rule WHERE x.event=?1 ORDER BY r.grp", [id],
@@ -615,7 +627,7 @@ async fn request(State(app): State<App>, Path(id): Path<i64>) -> Out {
             p.rows.push(vec![card("Credentials and tokens", table(&["Kind", "Value"], secrets, ""))]);
         }
         let headers: Vec<(String, String)> = serde_json::from_str(&headers).unwrap_or_default();
-        p.rows.push(vec![card("Headers", table(&["Name", "Value"], headers.iter().map(|(k, v)| vec![Cell { class: "m nw", ..cell(k) }, Cell { class: "m", ..cell(v) }]).collect(), "No headers."))]);
+        p.rows.push(vec![card("Headers", table(&["Name", "Value"], headers.iter().map(|(k, v)| vec![Cell { class: "m nw", ..cell(k) }, Cell { class: "m", ..cell(v) }]).collect(), "No headers.")).sub(if imported { "Only the hostname and user agent were recorded" } else { "" })]);
         if let Some(b) = body {
             let kept = b.len() as i64;
             let size = if flags & F_BODY_CUT != 0 { format!("First {} of {}", bytes(kept), bytes(i.body_len)) } else { bytes(i.body_len) };
@@ -627,6 +639,8 @@ async fn request(State(app): State<App>, Path(id): Path<i64>) -> Out {
                 p.rows.push(vec![card("Body as bytes", Body::Pre(hex(&b[..b.len().min(4096)]))).sub(if b.len() > 4096 { "First 4 KB".into() } else { size })]);
             }
             p.rows.push(vec![card("", Body::Links(vec![(format!("/request/{id}/body"), "Download raw body".into())]))]);
+        } else if imported && flags & F_BODY_CUT != 0 {
+            p.rows.push(vec![card("Body", Body::Text(vec!["It had a binary body, which the old honeypot didn’t keep.".into()]))]);
         } else if i.body_len > 0 {
             p.rows.push(vec![card("Body", Body::Text(vec![format!("{} sent. Not kept, because this request may be yours.", bytes(i.body_len))]))]);
         }
@@ -699,7 +713,7 @@ async fn attack(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<Par
         let hourly = rows(db, "SELECT hour,sum(n) FROM rule_hour WHERE rule=?1 AND hour>=?2 GROUP BY hour", params![id, v.hour()], |r| Ok((r.get(0)?, grp, r.get(1)?)))?;
         p.rows.push(vec![card("Requests over time", Body::Chart(chart("Requests over time", &trend(&v, &hourly, first))))]);
         let s = rows(db, "SELECT s.ip,s.org,s.cc,x.n FROM (SELECT src,sum(n) n FROM rule_hour WHERE rule=?1 AND hour>=?2 GROUP BY src) x JOIN source s ON s.id=x.src ORDER BY x.n DESC LIMIT 12", params![id, v.hour()],
-            |r| { let ip: String = r.get(0)?; Ok(vec![mono(&ip).link(format!("/source/{ip}")).sub(place(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?)), number(r.get(3)?)]) })?;
+            |r| { let ip: String = r.get(0)?; Ok(vec![address(&ip).sub(place(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?)), number(r.get(3)?)]) })?;
         let paths = rows(db, "SELECT (SELECT val FROM norm WHERE id=x.norm),x.n FROM (SELECT e.norm norm,count(*) n FROM (SELECT event FROM event_rule WHERE rule=?1 ORDER BY event DESC LIMIT 20000) k JOIN event e ON e.id=k.event GROUP BY e.norm) x ORDER BY x.n DESC LIMIT 12", [id],
             |r| { let s: String = r.get(0)?; Ok(vec![mono(&s).link(explore("norm", &s)), number(r.get(1)?)]) })?;
         p.rows.push(vec![card("Top addresses", table(&["Address", "#Requests"], s, "None in this period.")), card("Paths tried", table(&["Path", "#Requests"], paths, "None kept.")).sub("Latest 20,000 matches")]);
@@ -732,7 +746,7 @@ async fn sources(State(app): State<App>, Query(q): Query<Params>) -> Out {
         p.rows.push(vec![g("Networks", "org", "org")?, g("Countries", "country", "cc")?.sub("Mostly shows where cloud providers are")]);
         let r = rows(db, &format!("SELECT s.ip,s.org,s.cc,x.n,x.b,s.first,s.last {FROM} ORDER BY x.n DESC LIMIT 200"), a, |r| {
             let ip: String = r.get(0)?;
-            Ok(vec![mono(&ip).link(format!("/source/{ip}")), cell(place(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?)), number(r.get(4)?), number(r.get(3)?), time(r.get(5)?), time(r.get(6)?)])
+            Ok(vec![address(&ip), cell(place(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?)), number(r.get(4)?), number(r.get(3)?), time(r.get(5)?), time(r.get(6)?)])
         })?;
         p.rows.push(vec![card("Busiest addresses", table(&["Address", "Network", "#Attacks", "#Requests", "First seen", "Last seen"], r, "No requests in this period.")).sub("Up to 200")]);
         Ok(p)
@@ -750,6 +764,16 @@ async fn source(State(app): State<App>, Path(ip): Path<String>) -> Out {
         p.mono_title = true;
         p.back = Some(("/sources", "Sources"));
         if own { p.tags.push((None, "Your own network".into())); }
+        // Doubtful requests are always the oldest, so the first one settles it.
+        let doubtful = one(db, "SELECT coalesce((SELECT flags FROM event WHERE src=?1 ORDER BY ts LIMIT 1),0)", [id])? as u8 & F_DOUBTFUL != 0;
+        if ip == NO_IP {
+            p.title = "Unknown addresses".into();
+            p.mono_title = false;
+            p.sub = "Requests from many visitors, whose real addresses weren’t recorded.".into();
+        } else if doubtful {
+            p.tags.push((None, "Some requests may be forged".into()));
+            p.sub = "Some of these were imported from a time when visitors could fake their address, so they may be from someone else.".into();
+        }
         let held = one(db, "SELECT sum(n) FROM suppressed WHERE src=?1", [id])?;
         let mut f = vec![
             ("Network", cell(if org.is_empty() { "Unknown" } else { &org }).link(explore("org", &org)).sub(if asn > 0 { format!("AS{asn}") } else { String::new() })),
@@ -868,7 +892,7 @@ async fn token(State(app): State<App>, Path(id): Path<i64>) -> Out {
         let v = View::new(&HashMap::from([("r".to_string(), "all".to_string())]), "all");
         p.rows.push(vec![card("Requests per day", Body::Chart(chart("Requests per day", &trend(&v, &days, first))))]);
         let s = rows(db, "SELECT s.ip,s.org,s.cc,x.n FROM (SELECT src,count(*) n FROM token_event WHERE token=?1 GROUP BY src) x JOIN source s ON s.id=x.src ORDER BY x.n DESC LIMIT 20", [id],
-            |r| { let ip: String = r.get(0)?; Ok(vec![mono(&ip).link(format!("/source/{ip}")).sub(place(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?)), number(r.get(3)?)]) })?;
+            |r| { let ip: String = r.get(0)?; Ok(vec![address(&ip).sub(place(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?)), number(r.get(3)?)]) })?;
         let a = rows(db, "SELECT a.agent,a.client,a.n,a.last,s.ip FROM token_agent a JOIN source s ON s.id=a.src WHERE token=?1 ORDER BY a.client,a.n DESC LIMIT 20", [id],
             |r| { let ag: String = r.get(0)?; Ok(vec![mono(if ag.is_empty() { "(no user agent)" } else { &ag }).sub(format!("first from {}", r.get::<_, String>(4)?)), mono(r.get::<_, String>(1)?), number(r.get(2)?), time(r.get(3)?)]) })?;
         let mut row = vec![card("Sent from", table(&["Address", "#Requests"], s, "The requests have been removed to save space."))];

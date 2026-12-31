@@ -2,6 +2,7 @@
 //! Values are always bound as parameters; only fixed SQL fragments are ever joined together.
 use super::view::parse_day;
 use super::{rules, view};
+use crate::record::{F_DOUBTFUL, F_IMPORTED};
 use rusqlite::types::Value;
 
 #[derive(Debug, Default, Clone)]
@@ -106,7 +107,12 @@ pub fn parse(q: &str) -> Filter {
             "purpose" => ("e.purpose=?".into(), Value::Text(v.to_ascii_lowercase())),
             "own" => {
                 f.own_set = true;
-                ("e.own=?".into(), Value::Integer(i64::from(!matches!(v.to_ascii_lowercase().as_str(), "no" | "0" | "false"))))
+                ("e.own=?".into(), Value::Integer(yes(&v).into()))
+            }
+            "imported" | "forgeable" => {
+                let bit = if key == "imported" { F_IMPORTED } else { F_DOUBTFUL };
+                let is = if yes(&v) { "<>" } else { "=" };
+                (format!("(e.flags&?){is}0"), Value::Integer(bit.into()))
             }
             "token" => match v.parse() {
                 Ok(n) => ("e.id IN (SELECT event FROM token_event WHERE token=?)".into(), Value::Integer(n)),
@@ -134,6 +140,10 @@ pub fn parse(q: &str) -> Filter {
     f
 }
 
+fn yes(v: &str) -> bool {
+    !matches!(v.to_ascii_lowercase().as_str(), "no" | "0" | "false")
+}
+
 fn bad(mut f: Filter, why: &str) -> Filter {
     f.error = why.into();
     f.sql = "0".into();
@@ -158,6 +168,7 @@ pub fn describe(by: &str, v: &str) -> String {
     match by {
         "purpose" => view::purpose_label(v).to_string(),
         _ if v.is_empty() => "(none)".into(),
+        "ip" if v == "0.0.0.0" => "Unknown address".into(),
         _ => v.to_string(),
     }
 }
@@ -184,6 +195,7 @@ mod tests {
             "\"unclosed",
             "- -- -: : :x ua:\"\" org:\"\" rule:\"a\" header:x token:1 norm:/ purpose:rce",
             "path:%_\\ é",
+            "imported:yes -forgeable:yes forgeable:no",
         ] {
             let f = parse(q);
             assert_eq!(f.error, "", "{q}");
@@ -198,6 +210,25 @@ mod tests {
         }
         for q in ["asn:x", "cat:nope", "on:yesterday", "token:x"] {
             assert_ne!(parse(q).error, "", "{q}");
+        }
+    }
+
+    #[test]
+    fn imported_requests_can_be_told_apart() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        for flags in [0, F_IMPORTED | 4, F_IMPORTED | F_DOUBTFUL] {
+            db.execute(
+                "INSERT INTO event(ts,src,method,scheme,port,proto,sni,xff,host,path,norm,ua,tls,headers,body_len,purpose,grp,own,private,flags,rules)
+                 VALUES(1,1,'','',0,'','','',1,1,1,1,1,1,0,'',6,0,0,?1,'')",
+                [flags],
+            )
+            .unwrap();
+        }
+        for (q, n) in [("imported:yes", 2), ("imported:no", 1), ("-imported:yes", 1), ("forgeable:yes", 1), ("forgeable:no", 2), ("imported:yes forgeable:no", 1)] {
+            let f = parse(q);
+            let found: i64 = db.prepare(&format!("SELECT count(*) FROM event e WHERE {}", f.sql)).unwrap().query_row(rusqlite::params_from_iter(f.args), |r| r.get(0)).unwrap();
+            assert_eq!(found, n, "{q}");
         }
     }
 

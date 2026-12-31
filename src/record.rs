@@ -17,6 +17,10 @@ pub const F_MALFORMED: u8 = 8;
 pub const F_BODY_SHORT: u8 = 16;
 /// nginx turned the request down, so only its first line is certain.
 pub const F_REFUSED: u8 = 32;
+/// Copied from an older honeypot, which recorded less.
+pub const F_IMPORTED: u8 = 64;
+/// Imported from a time when visitors could choose the address that was recorded.
+pub const F_DOUBTFUL: u8 = 128;
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 #[serde(default)]
