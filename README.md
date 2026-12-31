@@ -37,10 +37,10 @@ They share one image and talk over Unix sockets.
 
    | File | Use |
    |---|---|
-   | `honeypot-upstream.conf` | Include once inside `http`. Set your own networks in it |
+   | `honeypot-upstream.conf` | Include once inside `http`. Set your own networks and uptime monitor in it |
    | `honeypot-proxy.conf` | Used by the next file, which expects both in `/config/nginx` |
    | `honeypot-location.conf` | Include in each server that falls back to the honeypot |
-   | `default-site.conf` | Catches every unknown name |
+   | `default-site.conf` | Catches every unknown name. Also has `/honeypot-health` for an uptime monitor |
    | `lan-only-site.example.conf` | Makes a LAN-only site look like it doesn't exist from outside |
    | `dashboard.conf` | The dashboard, for your LAN only |
 
