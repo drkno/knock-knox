@@ -2,7 +2,8 @@ FROM rust:1.100-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb09849
 WORKDIR /build
 RUN apk add --no-cache musl-dev build-base
 COPY Cargo.toml Cargo.lock ./
-RUN cargo fetch --locked
+# Cargo wants a source file before it will fetch. The real one replaces this below.
+RUN mkdir src && touch src/main.rs && cargo fetch --locked
 COPY src src
 COPY templates templates
 COPY static static

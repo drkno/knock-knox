@@ -44,6 +44,8 @@ They share one image and talk over Unix sockets.
    | `lan-only-site.example.conf` | Makes a LAN-only site look like it doesn't exist from outside |
    | `dashboard.conf` | The dashboard, for your LAN only |
 
+5. Check that nginx's `http` section has `server_tokens off;`. The honeypot's 404 matches nginx's only without a version number.
+
 **Keep the dashboard on your LAN.** It has no login of its own.
 
 ## Settings

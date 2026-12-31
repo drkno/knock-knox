@@ -23,8 +23,9 @@ for kind in city asn; do
     done
     [ -n "$ok" ] || { echo "could not download the $kind database" >&2; rm -f "$tmp.gz"; exit 1; }
     gunzip -c "$tmp.gz" > "$tmp"
-    # Every valid file carries this marker near its end.
-    tail -c 131072 "$tmp" | grep -aq 'MaxMind.com' || { echo "the $kind database looks damaged" >&2; rm -f "$tmp" "$tmp.gz"; exit 1; }
+    # Every valid file carries this marker near its end. Alpine's grep can't search binary data,
+    # so keep only the letters.
+    tail -c 131072 "$tmp" | LC_ALL=C tr -dc 'A-Za-z.' | grep -q 'MaxMind.com' || { echo "the $kind database looks damaged" >&2; rm -f "$tmp" "$tmp.gz"; exit 1; }
     chmod 644 "$tmp"
     mv "$tmp" "$dir/$kind.mmdb"
     rm -f "$tmp.gz"
